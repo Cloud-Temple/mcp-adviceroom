@@ -986,6 +986,7 @@ class TestGoogleApiKeyNeverInUrl:
     def test_headers_omit_key_when_unset(self, monkeypatch):
         """Sans clé configurée, aucun en-tête vide ne doit être envoyé."""
         monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+        monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
         provider = GoogleProvider()
 
         assert "x-goog-api-key" not in provider._headers()
