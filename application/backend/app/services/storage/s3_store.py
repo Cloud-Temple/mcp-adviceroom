@@ -269,14 +269,11 @@ class S3DebateStore:
             return False
 
         try:
-            for suffix in [".json", "_events.ndjson"]:
-                key = f"{self.PREFIX}{debate_id}{suffix}"
-                try:
-                    self._client_data.delete_object(
-                        Bucket=self._bucket, Key=key
-                    )
-                except ClientError:
-                    pass  # Ignore si le fichier n'existe pas
+            # Garder les métadonnées propriétaires jusqu'au dernier DELETE.
+            for suffix in ["_events.ndjson", ".json"]:
+                self._client_data.delete_object(
+                    Bucket=self._bucket, Key=f"{self.PREFIX}{debate_id}{suffix}",
+                )
             logger.info(f"✓ Débat {debate_id} supprimé de S3")
             return True
         except Exception as e:

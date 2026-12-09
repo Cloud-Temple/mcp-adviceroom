@@ -56,18 +56,20 @@ sys.path.insert(0, str(ROOT / "application" / "backend"))
 TESTS = [
     {
         "id": "llmaas", "name": "LLMaaS Cloud Temple (SNC)",
-        "key_env": "LLMAAS_API_KEY", "model": "qwen3.5:27b",
+        "key_env": "LLMAAS_API_KEY", "model": "qwen4:35b",
         "provider_cls": "app.services.llm.llmaas.LLMaaSProvider",
     },
     {
         "id": "google", "name": "Google Gemini",
-        "key_env": "GEMINI_API_KEY", "model": "gemini-3.1-pro-preview",
+        "key_env": "GEMINI_API_KEY", "model": "gemini-4-neon",
         "provider_cls": "app.services.llm.google.GoogleProvider",
     },
     {
         "id": "openai", "name": "OpenAI GPT",
-        "key_env": "OPENAI_API_KEY", "model": "gpt-5.4",
+        "key_env": "OPENAI_API_KEY", "model": "gpt-6.2-sol",
         "provider_cls": "app.services.llm.openai.OpenAIProvider",
+        "supports_temperature": False,
+        "extra_params": {"reasoning": {"effort": "low"}},
     },
     {
         "id": "gpt56terra", "name": "OpenAI GPT-5.6 Terra",
@@ -79,8 +81,10 @@ TESTS = [
     },
     {
         "id": "anthropic", "name": "Anthropic Claude",
-        "key_env": "ANTHROPIC_API_KEY", "model": "claude-opus-4-6",
+        "key_env": "ANTHROPIC_API_KEY", "model": "claude-opus-5-5",
         "provider_cls": "app.services.llm.anthropic.AnthropicProvider",
+        "supports_temperature": False,
+        "extra_params": {"thinking": {"type": "adaptive"}},
     },
     {
         "id": "opus5", "name": "Anthropic Claude Opus 5",

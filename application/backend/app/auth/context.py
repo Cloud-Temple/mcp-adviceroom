@@ -38,6 +38,9 @@ def check_access(resource_id: str) -> Optional[dict]:
     if "admin" in token_info.get("permissions", []):
         return None
 
+    if "read" not in token_info.get("permissions", []):
+        return {"status": "error", "message": "Permission 'read' requise"}
+
     # Vérifier que la ressource est dans la liste autorisée
     allowed = token_info.get("allowed_resources", [])
     if allowed and resource_id not in allowed:

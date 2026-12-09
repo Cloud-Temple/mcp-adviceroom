@@ -660,7 +660,7 @@ class DebateOrchestrator:
             )
 
         # Outils disponibles (format OpenAI function calling)
-        tools = tool_executor.get_tool_definitions() if tool_executor.available else None
+        tools = tool_executor.get_tool_definitions() if model_cfg.supports_tools and tool_executor.available else None
 
         # Boucle appel LLM + tool calls
         # Opus fait souvent des chaînes de tool calls (web_search x2, datetime, etc.)
@@ -691,6 +691,7 @@ class DebateOrchestrator:
                 "role": "assistant",
                 "content": response.content or "",
                 "tool_calls": response.tool_calls,
+                "_provider_content": response.provider_content,
             })
 
             for tc in response.tool_calls:
@@ -704,7 +705,7 @@ class DebateOrchestrator:
                     tc_args = {}
 
                 all_tool_calls.append({"name": tc_name, "arguments": tc_args})
-                logger.info(f"🔧 {participant.id} appelle {tc_name}({tc_args})")
+                logger.info("Participant %s : appel de %s", participant.id, tc_name)
 
                 # Exécuter via le bridge MCP Tools
                 result = await tool_executor.execute_tool_call(tc_name, tc_args)

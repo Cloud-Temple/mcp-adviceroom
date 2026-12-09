@@ -110,7 +110,7 @@ class LLMaaSProvider(BaseLLMProvider):
             )
 
         except httpx.HTTPStatusError as e:
-            logger.error(f"✗ LLMaaS HTTP {e.response.status_code}: {e.response.text[:200]}")
+            logger.warning("LLMaaS HTTP %s", e.response.status_code)
             return LLMResponse(
                 content=f"Erreur LLMaaS : HTTP {e.response.status_code}",
                 finish_reason="error",
@@ -118,7 +118,7 @@ class LLMaaSProvider(BaseLLMProvider):
                 provider=self.provider_name,
             )
         except Exception as e:
-            logger.error(f"✗ LLMaaS erreur : {e}")
+            logger.warning("LLMaaS erreur : (%s)", type(e).__name__)
             return LLMResponse(
                 content="Erreur temporaire du provider LLMaaS",
                 finish_reason="error",
@@ -212,7 +212,7 @@ class LLMaaSProvider(BaseLLMProvider):
                 provider=self.provider_name,
             )
         except Exception as e:
-            logger.error(f"✗ LLMaaS stream erreur : {e}")
+            logger.warning("LLMaaS stream erreur : (%s)", type(e).__name__)
             yield LLMStreamChunk(
                 delta_content="Erreur temporaire du provider LLMaaS (streaming)",
                 finish_reason="error",
@@ -235,7 +235,7 @@ class LLMaaSProvider(BaseLLMProvider):
                 models = [m.get("id", "?") for m in data.get("data", [])]
                 return {"status": "ok", "models": models}
         except Exception as e:
-            logger.error(f"✗ Erreur connectivité LLMaaS: {e}")
+            logger.warning("Erreur connectivité LLMaaS: (%s)", type(e).__name__)
             return {"status": "error", "details": "Erreur de connectivité LLMaaS"}
 
     def get_capabilities(self) -> Dict[str, bool]:

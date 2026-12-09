@@ -2,6 +2,9 @@
 # AdviceRoom Backend — Dependencies
 # ============================================================
 
+# --- Installateur livré dans l’image Python ---
+pip>=26.2.0
+
 # --- Web Framework ---
 fastapi>=0.115.0
 uvicorn[standard]>=0.32.0

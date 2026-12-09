@@ -3,14 +3,13 @@ FROM python:3.12-slim
 WORKDIR /app
 
 # Dépendances système
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Dépendances Python
-# V1-15 : requirements.lock disponible pour la prod (pip-compile --generate-hashes)
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Dépendances Python, même résolution que celle vérifiée pour la release
+COPY requirements.lock .
+RUN pip install --no-cache-dir --require-hashes -r requirements.lock
 
 # Version et code source
 COPY VERSION ./VERSION

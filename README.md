@@ -4,7 +4,7 @@
 
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Tests](https://img.shields.io/badge/Tests-244-brightgreen)]()
-[![Version](https://img.shields.io/badge/Version-0.3.1-blue)]()
+[![Version](https://img.shields.io/badge/Version-0.4.0-blue)]()
 
 [🇬🇧 English version](README.en.md)
 
@@ -42,7 +42,7 @@ WAF (Caddy + Coraza)
        ├── MCP /mcp              (Agents IA)
        ├── Admin /admin          (Console web SPA)
        └── Debate Engine
-            ├── LLM Router       (4 providers, 8 modèles)
+            ├── LLM Router       (4 fournisseurs, registre commun)
             ├── DebateOrchestrator (3 phases : OPENING → DEBATE → VERDICT)
             ├── StabilityDetector (arrêt adaptatif)
             ├── VerdictSynthesizer (consensus / partiel / dissensus)
@@ -322,14 +322,15 @@ Les débats multi-LLM prennent du temps — chaque LLM doit répondre à chaque 
 
 ## Modèles LLM supportés
 
-| Provider              | Modèle          | Type         | Statut |
-| --------------------- | --------------- | ------------ | ------ |
-| LLMaaS (Cloud Temple) | GPT-OSS 120B    | SecNumCloud  | ✅     |
-| LLMaaS (Cloud Temple) | Qwen 3.5 27B    | SecNumCloud  | ✅     |
-| LLMaaS (Cloud Temple) | Gemma 4 31B     | SecNumCloud  | ✅     |
-| OpenAI                | GPT-5.4         | Cloud public | ✅     |
-| Anthropic             | Claude Opus 4-6 | Cloud public | ✅     |
-| Google                | Gemini 3.1 Pro  | Cloud public | ✅     |
+| Fournisseur | Modèle par défaut | API |
+| --- | --- | --- |
+| Cloud Temple LLMaaS (SecNumCloud) | Qwen 4 35B | Chat Completions |
+| OpenAI | GPT-6.2 Sol | Responses |
+| Anthropic | Claude Opus 5.5 | Messages |
+| Google | Gemini 4 Neon | Generate Content |
+
+Le [registre des modèles](application/backend/app/config/llm_models.yaml) liste les modèles actifs et leurs capacités. La console, le CLI et l’outil MCP `provider_list` lisent le même registre. Qwen 3.5 27B est retiré de la sélection car son alias fournisseur ne répond plus. Utiliser `qwen38-27b` pour les nouveaux débats.
+
 
 ## Sécurité
 

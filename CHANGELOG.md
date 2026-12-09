@@ -5,6 +5,29 @@ Toutes les modifications notables de ce projet sont documentées dans ce fichier
 Format basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/),
 versionning [Semantic Versioning](https://semver.org/lang/fr/).
 
+## [0.4.0] — Préparation
+
+### Modèles et API
+
+- Actualisation du registre OpenAI, Anthropic, Google et Cloud Temple LLMaaS.
+- OpenAI Responses et Anthropic Messages prennent en charge le streaming et la
+  transmission des appels et résultats d’outils sur plusieurs tours.
+- GPT-6.2 Sol, Claude Opus 5.5, Gemini 4 Neon et Qwen 4 35B deviennent les
+  modèles par défaut de leurs catégories. Le verdict utilise Opus 5.5, avec
+  GPT-6.2 Sol en secours.
+- La commande MCP `provider_list` et le formulaire web lisent le registre
+  commun. Qwen 3.5 27B est retiré des choix actifs.
+
+### Sécurité et dépendances
+
+- Application des permissions de lecture et du contrôle propriétaire sur les
+  lectures de débats MCP. Les journaux globaux sont réservés aux administrateurs.
+- Vérification de l’autorisation avant suppression, y compris pour les débats
+  archivés. Les erreurs S3 de suppression sont signalées.
+- Retrait des corps d’erreur fournisseurs et des arguments d’outils des logs.
+- Mise à jour des dépendances de construction du frontend et utilisation du
+  verrou Python vérifié par hachage dans l’image du backend.
+
 ## [0.3.1] — 2026-09-07
 
 ### Sécurité

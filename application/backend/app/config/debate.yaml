@@ -73,8 +73,8 @@ context:
 
 # Synthétiseur
 synthesizer:
-  default_model: "claude-opus-46" # Modèle par défaut pour le verdict
-  fallback_model: "gpt-54"       # Fallback si le premier échoue
+  default_model: "claude-opus-5-5" # Modèle par défaut pour le verdict
+  fallback_model: "gpt-62-sol"       # Fallback si le premier échoue
 
 # Streaming
 streaming:

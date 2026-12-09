@@ -4,7 +4,7 @@
 
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Tests](https://img.shields.io/badge/Tests-244-brightgreen)]()
-[![Version](https://img.shields.io/badge/Version-0.3.1-blue)]()
+[![Version](https://img.shields.io/badge/Version-0.4.0-blue)]()
 
 [🇫🇷 Version française](README.md)
 
@@ -42,7 +42,7 @@ WAF (Caddy + Coraza)
        ├── MCP /mcp              (AI Agents)
        ├── Admin /admin          (Web console SPA)
        └── Debate Engine
-            ├── LLM Router       (4 providers, 8 models)
+            ├── LLM Router       (4 providers, shared registry)
             ├── DebateOrchestrator (3 phases: OPENING → DEBATE → VERDICT)
             ├── StabilityDetector (adaptive stopping)
             ├── VerdictSynthesizer (consensus / partial / dissensus)
@@ -321,14 +321,15 @@ Multi-LLM debates take time — each LLM must respond at each round. The MCP tim
 
 ## Supported LLM Models
 
-| Provider              | Model           | Type         | Status |
-| --------------------- | --------------- | ------------ | ------ |
-| LLMaaS (Cloud Temple) | GPT-OSS 120B    | SecNumCloud  | ✅     |
-| LLMaaS (Cloud Temple) | Qwen 3.5 27B    | SecNumCloud  | ✅     |
-| LLMaaS (Cloud Temple) | Gemma 4 31B     | SecNumCloud  | ✅     |
-| OpenAI                | GPT-5.4         | Public cloud | ✅     |
-| Anthropic             | Claude Opus 4-6 | Public cloud | ✅     |
-| Google                | Gemini 3.1 Pro  | Public cloud | ✅     |
+| Provider | Default model | API |
+| --- | --- | --- |
+| Cloud Temple LLMaaS (SecNumCloud) | Qwen 4 35B | Chat Completions |
+| OpenAI | GPT-6.2 Sol | Responses |
+| Anthropic | Claude Opus 5.5 | Messages |
+| Google | Gemini 4 Neon | Generate Content |
+
+The [model registry](application/backend/app/config/llm_models.yaml) lists active models and their capabilities. The web console, CLI and MCP `provider_list` use the same registry. Qwen 3.5 27B is retired from selection because the upstream alias no longer resolves. Use `qwen38-27b` in new debates.
+
 
 ## Security
 

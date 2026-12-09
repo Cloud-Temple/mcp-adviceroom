@@ -370,8 +370,8 @@ app/services/llm/
 **Interface commune** (héritée de QuoteFlow) :
 ```python
 class BaseLLMProvider(ABC):
-    async def generate(self, messages, tools=None, **kwargs) -> LLMResponse
-    async def generate_stream(self, messages, tools=None, **kwargs) -> AsyncIterator[LLMStreamChunk]
+    async def chat_completion(self, messages, tools=None, **kwargs) -> LLMResponse
+    async def chat_completion_stream(self, messages, tools=None, **kwargs) -> AsyncIterator[LLMStreamChunk]
 ```
 
 **Normalization** : tous les providers retournent des `LLMResponse` / `LLMStreamChunk` normalisés au format OpenAI (standard interne).
@@ -551,97 +551,26 @@ Le flux NDJSON est le protocole de communication temps réel entre le backend et
 
 ## 5. Modèles LLM
 
-### 5.1 Registry
+### 5.1 Registre et API fournisseurs
 
-```yaml
-# config/llm_models.yaml
-#
-# Deux champs optionnels portent les contraintes propres à un modèle, afin
-# qu'aucune heuristique de préfixe de nom ne soit nécessaire dans le code :
-#
-#   supports_temperature: false   → le champ "temperature" est OMIS du payload.
-#                                   Certains modèles le rejettent (HTTP 400)
-#                                   plutôt que d'accepter n'importe quelle valeur.
-#   extra_params: {...}           → fusionné tel quel dans le payload provider.
-#                                   Ex. reasoning_effort, obligatoire sur
-#                                   gpt-5.6-terra dès que des function tools
-#                                   sont envoyés.
-#
-# Ces contraintes sont parfois COUPLÉES : sur gpt-5.6-terra, c'est
-# reasoning_effort="none" qui rend simultanément les function tools et le
-# paramètre temperature acceptables. Les modifier isolément casse les appels.
+Le [registre YAML](../application/backend/app/config/llm_models.yaml) associe
+l’identifiant AdviceRoom à l’identifiant d’API, aux capacités et aux paramètres
+du modèle. Le registre alimente la console, le CLI, REST et MCP. Le synthétiseur
+utilise Opus 5.5 et GPT-6.2 Sol en secours.
 
-categories:
-  snc:
-    display_name: "SecNumCloud"
-    description: "Modèles hébergés sur infrastructure SecNumCloud Cloud Temple"
-  externe:
-    display_name: "Cloud Public"
-    description: "Modèles via APIs cloud public"
+- **OpenAI** utilise `POST /v1/responses` avec `store: false`. AdviceRoom
+  renvoie les éléments natifs de raisonnement chiffrés et les appels
+  d’outils avec leurs résultats au sein du tour en cours.
+- **Anthropic** utilise `POST /v1/messages`. Le catalogue Claude récent
+  active le raisonnement adaptatif et omet les paramètres d’échantillonnage.
+  Les blocs de raisonnement signés suivent les résultats d’outils dans
+  l’historique de ce tour.
+- **Google** utilise `generateContent` et `streamGenerateContent`. Les
+  signatures attachées aux appels de fonctions sont conservées.
+- **Cloud Temple LLMaaS** utilise `POST /v1/chat/completions`.
 
-models:
-  # --- SNC (LLMaaS Cloud Temple) ---
-  - id: gpt-oss-120b
-    display_name: "GPT-OSS 120B"
-    provider: llmaas
-    category: snc
-    api_model_id: "gpt-oss:120b"
-    capabilities: [chat, tools, streaming]
-    context_window: 131072
-    active: true
-
-  - id: gemma4-31b
-    display_name: "Gemma 4 31B"
-    provider: llmaas
-    category: snc
-    api_model_id: "gemma4:31b"
-    capabilities: [chat, tools, streaming]
-    context_window: 131072
-    active: true
-
-  - id: qwen35-27b
-    display_name: "Qwen 3.5 27B"
-    provider: llmaas
-    category: snc
-    api_model_id: "qwen3.5:27b"
-    capabilities: [chat, tools, streaming]
-    context_window: 131072
-    active: true
-
-  # --- OpenAI ---
-  - id: gpt-54
-    display_name: "GPT-5.4"
-    provider: openai
-    category: externe
-    api_model_id: "gpt-5.4"
-    capabilities: [chat, tools, streaming]
-    context_window: 1000000
-    active: true
-    default: true
-
-  # --- Anthropic ---
-  - id: claude-opus-46
-    display_name: "Claude Opus 4.6"
-    provider: anthropic
-    category: externe
-    api_model_id: "claude-opus-4.6"
-    capabilities: [chat, tools, streaming]
-    context_window: 200000
-    active: true
-
-  # --- Google ---
-  - id: gemini-31-pro
-    display_name: "Gemini 3.1 Pro"
-    provider: google
-    category: externe
-    api_model_id: "gemini-3.1-pro"
-    capabilities: [chat, tools, streaming]
-    context_window: 1000000
-    active: true
-
-# Modèle par défaut pour le synthétiseur de verdict
-default_synthesizer: claude-opus-46
-```
+Les éléments opaques des fournisseurs restent en mémoire dans le cycle d’outils.
+Les résultats exposés suivent le format interne commun.
 
 ### 5.2 Ajout de nouveaux providers
 
@@ -649,8 +578,8 @@ Pour ajouter un provider, créer un fichier `app/services/llm/{provider}.py` qui
 
 ```python
 class OpenAIProvider(BaseLLMProvider):
-    async def generate(self, messages, tools=None, **kwargs) -> LLMResponse: ...
-    async def generate_stream(self, messages, tools=None, **kwargs) -> AsyncIterator[LLMStreamChunk]: ...
+    async def chat_completion(self, messages, tools=None, **kwargs) -> LLMResponse: ...
+    async def chat_completion_stream(self, messages, tools=None, **kwargs) -> AsyncIterator[LLMStreamChunk]: ...
 ```
 
 L'interface est normalisée au format OpenAI (standard interne hérité de QuoteFlow).

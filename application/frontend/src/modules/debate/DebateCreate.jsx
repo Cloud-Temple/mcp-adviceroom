@@ -9,20 +9,27 @@
 import { useState, useEffect } from 'react'
 import useHttpClient from '../../hooks/useHttpClient'
 
-/** Modèles pré-définis pour le MVP (avant chargement dynamique). */
-const DEFAULT_MODELS = [
-  { provider: 'llmaas', model: 'gpt-oss-120b', label: '🛡️ GPT-OSS 120B (SNC)' },
-  { provider: 'llmaas', model: 'qwen35-27b', label: '🛡️ Qwen 3.5 27B (SNC)' },
-  { provider: 'llmaas', model: 'gemma4-31b', label: '🛡️ Gemma 4 31B (SNC)' },
-  { provider: 'openai', model: 'gpt-54', label: '🟢 GPT-5.4 (OpenAI)' },
-  { provider: 'anthropic', model: 'claude-opus-46', label: '🟠 Claude Opus 4.6 (Anthropic)' },
-  { provider: 'google', model: 'gemini-31-pro', label: '🔵 Gemini 3.1 Pro (Google)' },
-]
-
 export default function DebateCreate({ onCreated }) {
-  const { post, loading, error } = useHttpClient()
+  const { get, post, loading, error } = useHttpClient()
   const [question, setQuestion] = useState('')
-  const [selected, setSelected] = useState([DEFAULT_MODELS[0].model, DEFAULT_MODELS[4].model])
+  const [models, setModels] = useState([])
+  const [selected, setSelected] = useState([])
+
+  useEffect(() => {
+    let active = true
+    get('/providers').then(({ categories, default_category: defaultCategory }) => {
+      if (!active) return
+      const entries = Object.entries(categories).flatMap(([category, value]) =>
+        value.models.map((model) => ({ ...model, category, icon: value.icon }))
+      )
+      const defaults = entries.filter((model) => model.default)
+      const primary = defaults.find((model) => model.category === defaultCategory)
+      const secondary = defaults.find((model) => model.category !== defaultCategory)
+      setModels(entries)
+      setSelected([primary, secondary].filter(Boolean).map((model) => model.id))
+    }).catch(() => { /* Erreur affichée par le formulaire. */ })
+    return () => { active = false }
+  }, [get])
 
   /** Toggle un modèle dans la sélection. */
   const toggleModel = (modelId) => {
@@ -42,8 +49,8 @@ export default function DebateCreate({ onCreated }) {
 
     try {
       const participants = selected.map((modelId) => {
-        const m = DEFAULT_MODELS.find((d) => d.model === modelId)
-        return { provider: m?.provider || 'llmaas', model: modelId }
+        const model = models.find(({ id }) => id === modelId)
+        return { provider: model.provider, model: modelId }
       })
 
       const data = await post('/debates', { question, participants })
@@ -83,18 +90,18 @@ export default function DebateCreate({ onCreated }) {
           Participants ({selected.length}/5)
         </label>
         <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
-          {DEFAULT_MODELS.map((m) => (
+          {models.map((m) => (
             <button
-              key={m.model}
+              key={m.id}
               type="button"
-              onClick={() => toggleModel(m.model)}
+              onClick={() => toggleModel(m.id)}
               className={`px-3 py-2 text-sm rounded-lg border transition-all text-left ${
-                selected.includes(m.model)
+                selected.includes(m.id)
                   ? 'border-primary-500 bg-primary-50 text-primary-700 font-medium'
                   : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300'
               }`}
             >
-              {m.label}
+              {m.icon} {m.display_name}
             </button>
           ))}
         </div>
