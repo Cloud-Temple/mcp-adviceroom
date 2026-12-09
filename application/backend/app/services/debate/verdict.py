@@ -40,7 +40,7 @@ class VerdictSynthesizer:
     4. Parser le bloc ---VERDICT--- dans la réponse
     5. Construire et retourner l'objet Verdict
 
-    Le synthétiseur utilise un modèle dédié (par défaut claude-opus-46),
+    Le synthétiseur utilise un modèle dédié (par défaut claude-opus-5-5),
     avec fallback configurable.
 
     Usage :
@@ -60,8 +60,8 @@ class VerdictSynthesizer:
         synth_cfg = config.get("synthesizer", {})
 
         # Modèle par défaut et fallback
-        self._default_model_id: str = synth_cfg.get("default_model", "claude-opus-46")
-        self._fallback_model_id: str = synth_cfg.get("fallback_model", "gpt-54")
+        self._default_model_id: str = synth_cfg.get("default_model", "claude-opus-5-5")
+        self._fallback_model_id: str = synth_cfg.get("fallback_model", "gpt-62-sol")
 
         logger.info(
             f"✓ VerdictSynthesizer chargé : modèle={self._default_model_id}, "

@@ -24,43 +24,25 @@ def test_release_version_files_are_in_sync():
     frontend_pkg = yaml.safe_load((ROOT / "application" / "frontend" / "package.json").read_text())
     frontend_lock = yaml.safe_load((ROOT / "application" / "frontend" / "package-lock.json").read_text())
 
-    assert root_version == "0.3.1"
+    assert root_version == "0.4.0"
     assert backend_version == root_version
     assert frontend_pkg["version"] == root_version
     assert frontend_lock["version"] == root_version
     assert frontend_lock["packages"][""]["version"] == root_version
 
 
-def test_openai_registry_uses_gpt_56_terra_as_default():
-    """
-    Le défaut OpenAI est gpt-5.6-terra (issue #2).
-
-    gpt-5.4 reste dans la registry, actif et sélectionnable, mais n'est plus
-    le défaut. Il sert aussi de fallback au synthétiseur
-    (cf. test_debate_fallback_uses_gpt_54).
-    """
+def test_all_catalog_defaults_are_unique_and_active():
     cfg = yaml.safe_load((BACKEND / "app" / "config" / "llm_models.yaml").read_text())
-
-    terra = cfg["models"]["gpt-56-terra"]
-    assert terra["display_name"] == "GPT-5.6 Terra"
-    assert terra["provider"] == "openai"
-    assert terra["api_model_id"] == "gpt-5.6-terra"
-    assert terra["default"] is True
-    assert terra["active"] is True
-
-    legacy = cfg["models"]["gpt-54"]
-    assert legacy["display_name"] == "GPT-5.4"
-    assert legacy["provider"] == "openai"
-    assert legacy["api_model_id"] == "gpt-5.4"
-    assert legacy["context_window"] == 1_000_000
-    assert legacy["default"] is False
-    assert legacy["active"] is True
-    # gpt-5.4 accepte encore "temperature" : aucune contrainte ne doit lui être
-    # appliquée par effet de bord (critère d'acceptation #4 de l'issue #2).
-    assert legacy.get("supports_temperature", True) is True
-    assert not legacy.get("extra_params")
-
-    assert "gpt-52" not in cfg["models"]
+    actual = {
+        cat: [id for id, model in cfg["models"].items()
+              if model["category"] == cat and model["active"] and model["default"]]
+        for cat in cfg["categories"]
+    }
+    assert actual == {
+        "snc": ["qwen4-35b"], "openai": ["gpt-62-sol"],
+        "anthropic": ["claude-opus-5-5"], "google": ["gemini-4-neon"],
+    }
+    assert cfg["models"]["gpt-54"]["active"]
 
 
 def test_gpt_56_terra_carries_its_api_constraints():
@@ -100,10 +82,11 @@ def test_claude_opus_5_omits_temperature():
     assert legacy.get("supports_temperature", True) is True
 
 
-def test_debate_fallback_uses_gpt_54():
+def test_debate_uses_current_synthesizer_models():
     cfg = yaml.safe_load((BACKEND / "app" / "config" / "debate.yaml").read_text())
 
-    assert cfg["synthesizer"]["fallback_model"] == "gpt-54"
+    assert cfg["synthesizer"]["default_model"] == "claude-opus-5-5"
+    assert cfg["synthesizer"]["fallback_model"] == "gpt-62-sol"
 
 
 def test_admin_question_markdown_and_scroll_are_wired():

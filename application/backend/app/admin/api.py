@@ -66,10 +66,13 @@ async def handle_admin_api(scope, receive, send, mcp):
     if path == "/admin/api/whoami" and method == "GET":
         return await _api_whoami(send, token)
 
-    if path == "/admin/api/logs" and method == "GET":
-        return await _api_logs(send)
-
-    if path == "/admin/api/llm-activity" and method == "GET":
+    if path in {"/admin/api/logs", "/admin/api/llm-activity"} and method == "GET":
+        if not _is_admin(token):
+            return await _json_response(
+                send, 403, {"status": "error", "message": "Admin permission required"}
+            )
+        if path == "/admin/api/logs":
+            return await _api_logs(send)
         return await _api_llm_activity(send)
 
     if path == "/admin/api/models" and method == "GET":
@@ -806,72 +809,22 @@ async def _api_cancel_debate(send, debate_id, token):
 
 async def _api_delete_debate(send, debate_id, token):
     """DELETE /admin/api/debates/{id} — Supprimer un débat (propriétaire ou admin)."""
-    is_admin = _is_admin(token)
-    client = _get_token_client_name(token)
+    from fastapi import HTTPException
+    from ..routers.debates import delete_owned_debate
 
-    # Vérifier ownership avant suppression
+    token_info = {
+        "client_name": _get_token_client_name(token),
+        "permissions": ["admin"] if _is_admin(token) else ["write"],
+    }
     try:
-        from ..routers.debates import _active_debates
-        debate = _active_debates.get(debate_id)
-        if debate and not is_admin and getattr(debate, 'owner', '') != client:
-            return await _json_response(
-                send, 404,
-                {"status": "error", "message": f"Débat '{debate_id}' non trouvé"},
-            )
-    except Exception:
-        pass
-
-    if not is_admin:
-        # Vérifier aussi sur S3
-        try:
-            from ..services.storage.s3_store import get_debate_store as _get_store
-            store = _get_store()
-            if store and store.available:
-                data = store.load_debate(debate_id)
-                if data and data.get("owner", "") != client:
-                    return await _json_response(
-                        send, 404,
-                        {"status": "error", "message": f"Débat '{debate_id}' non trouvé"},
-                    )
-        except Exception:
-            pass
-
-    deleted_from = []
-
-    # Supprimer de la mémoire
-    try:
-        from ..routers.debates import _active_debates, _debate_events, _debate_events_history
-        if debate_id in _active_debates:
-            del _active_debates[debate_id]
-            deleted_from.append("memory")
-        if debate_id in _debate_events:
-            del _debate_events[debate_id]
-        if debate_id in _debate_events_history:
-            del _debate_events_history[debate_id]
-    except Exception:
-        pass
-
-    # Supprimer de S3
-    try:
-        from ..services.storage.s3_store import get_debate_store
-        store = get_debate_store()
-        if store and store.available:
-            if store.delete_debate(debate_id):
-                deleted_from.append("s3")
-    except Exception:
-        pass
-
-    if not deleted_from:
+        result = delete_owned_debate(debate_id, token_info)
+    except HTTPException as exc:
         return await _json_response(
-            send, 404,
-            {"status": "error", "message": f"Débat '{debate_id}' non trouvé"},
+            send, exc.status_code, {"status": "error", "message": exc.detail},
         )
-
     await _json_response(send, 200, {
-        "status": "ok",
-        "debate_id": debate_id,
-        "deleted_from": deleted_from,
-        "message": f"Débat supprimé de: {', '.join(deleted_from)}",
+        **result,
+        "message": "Débat supprimé de " + ", ".join(result["deleted_from"]),
     })
 
 

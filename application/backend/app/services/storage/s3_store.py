@@ -172,7 +172,7 @@ class S3DebateStore:
 
     # ── Load ────────────────────────────────────────────────
 
-    def load_debate(self, debate_id: str) -> Optional[Dict[str, Any]]:
+    def load_debate(self, debate_id: str, *, strict: bool = False) -> Optional[Dict[str, Any]]:
         """
         Charge un débat depuis S3.
 
@@ -191,8 +191,10 @@ class S3DebateStore:
             body = resp["Body"].read().decode("utf-8")
             return json.loads(body)
         except ClientError as e:
-            if e.response["Error"]["Code"] == "NoSuchKey":
+            if e.response["Error"]["Code"] in {"NoSuchKey", "NotFound", "404"}:
                 return None
+            if strict:
+                raise
             logger.error(f"✗ S3 load_debate {debate_id}: {e}")
             return None
 
@@ -269,14 +271,11 @@ class S3DebateStore:
             return False
 
         try:
-            for suffix in [".json", "_events.ndjson"]:
-                key = f"{self.PREFIX}{debate_id}{suffix}"
-                try:
-                    self._client_data.delete_object(
-                        Bucket=self._bucket, Key=key
-                    )
-                except ClientError:
-                    pass  # Ignore si le fichier n'existe pas
+            # Garder les métadonnées propriétaires jusqu'au dernier DELETE.
+            for suffix in ["_events.ndjson", ".json"]:
+                self._client_data.delete_object(
+                    Bucket=self._bucket, Key=f"{self.PREFIX}{debate_id}{suffix}",
+                )
             logger.info(f"✓ Débat {debate_id} supprimé de S3")
             return True
         except Exception as e:

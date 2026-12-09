@@ -107,11 +107,12 @@ def _require_debate_access(owner: str, token_info: dict) -> None:
     Les débats legacy (owner vide) ne sont accessibles qu'aux admins.
     Retourne 404 (pas 403) pour ne pas révéler l'existence de débats d'autres utilisateurs.
     """
-    if _is_admin_token(token_info):
-        return
-    client = _get_owner_name(token_info)
-    if not owner or owner != client:
+    if not _can_access_debate(owner, token_info):
         raise HTTPException(status_code=404, detail="Débat non trouvé")
+
+
+def _can_access_debate(owner: str, token_info: dict) -> bool:
+    return _is_admin_token(token_info) or bool(owner and owner == _get_owner_name(token_info))
 
 
 # ============================================================
@@ -259,6 +260,8 @@ async def _run_debate_task(debate_id: str) -> None:
 
     try:
         async for event in orchestrator.run(debate):
+            if debate_id not in _active_debates:
+                break
             # Vérifier si le débat a été annulé
             if debate_id in _cancelled_debates:
                 _cancelled_debates.discard(debate_id)
@@ -282,18 +285,20 @@ async def _run_debate_task(debate_id: str) -> None:
     finally:
         await queue.put(None)  # Sentinel fin de stream
 
-        # Sauvegarder sur S3
-        try:
-            debate.completed_at = datetime.now(timezone.utc)
-            debate_dict = serialize_debate_full(debate)
-            store = get_debate_store()
-            if store.available:
-                store.save_debate(debate_dict)
-                if events_history:
-                    store.save_events(debate_id, events_history)
-                logger.info(f"✓ Débat {debate_id} persisté sur S3")
-        except Exception as e:
-            logger.error(f"✗ Erreur persistence S3 débat {debate_id}: {e}")
+        # Une suppression concurrente ne doit pas recréer le débat sur S3.
+        if _active_debates.get(debate_id) is debate:
+            # Sauvegarder sur S3
+            try:
+                debate.completed_at = datetime.now(timezone.utc)
+                debate_dict = serialize_debate_full(debate)
+                store = get_debate_store()
+                if store.available:
+                    store.save_debate(debate_dict)
+                    if events_history:
+                        store.save_events(debate_id, events_history)
+                    logger.info(f"✓ Débat {debate_id} persisté sur S3")
+            except Exception as e:
+                logger.error(f"✗ Erreur persistence S3 débat {debate_id}: {e}")
 
 
 # ============================================================
@@ -527,37 +532,35 @@ async def delete_debate(
     _token: dict = Depends(require_write),  # V1-01
 ):
     """Supprime un débat (mémoire + S3). Propriétaire ou admin uniquement."""
-    _validate_debate_id(debate_id)  # V1-03
+    return delete_owned_debate(debate_id, _token)
 
-    # Vérifier ownership avant suppression
+
+def delete_owned_debate(debate_id: str, token_info: dict) -> dict:
+    _validate_debate_id(debate_id)
     debate = _active_debates.get(debate_id)
     if debate:
-        _require_debate_access(debate.owner, _token)
-    else:
-        # Vérifier aussi sur S3
-        store = get_debate_store()
-        if store and store.available:
-            data = store.load_debate(debate_id)
-            if data:
-                _require_debate_access(data.get("owner", ""), _token)
-
-    deleted_from = []
-
-    if debate_id in _active_debates:
-        del _active_debates[debate_id]
-        deleted_from.append("memory")
-    if debate_id in _debate_events:
-        del _debate_events[debate_id]
-    if debate_id in _debate_events_history:
-        del _debate_events_history[debate_id]
+        _require_debate_access(debate.owner, token_info)
 
     store = get_debate_store()
-    if store.available:
-        if store.delete_debate(debate_id):
-            deleted_from.append("s3")
-
-    if not deleted_from:
+    try:
+        persisted = store.load_debate(debate_id, strict=True) if store.available else None
+    except Exception as exc:
+        logger.warning("Lecture S3 avant suppression impossible (%s)", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Vérification S3 indisponible") from exc
+    if persisted:
+        _require_debate_access(persisted.get("owner", ""), token_info)
+    if not debate and not persisted:
         raise HTTPException(status_code=404, detail="Débat non trouvé")
+
+    deleted_from = []
+    if persisted:
+        if not store.delete_debate(debate_id):
+            raise HTTPException(status_code=503, detail="Suppression S3 indisponible")
+        deleted_from.append("s3")
+    if _active_debates.pop(debate_id, None) is not None:
+        deleted_from.append("memory")
+    _debate_events.pop(debate_id, None)
+    _debate_events_history.pop(debate_id, None)
 
     return {"status": "ok", "debate_id": debate_id, "deleted_from": deleted_from}
 

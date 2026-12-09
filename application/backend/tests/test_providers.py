@@ -434,41 +434,38 @@ class TestAnthropicTemperaturePayload:
         assert chunks[-1].finish_reason == "stop"
 
     @pytest.mark.asyncio
-    async def test_temperature_omitted_in_thinking_retry_payload(self):
-        """Le retry 'thinking' sur réponse vide doit aussi omettre temperature si le modèle ne le supporte pas."""
-        provider = AnthropicProvider()
-        empty_response = {
-            "content": [],
-            "stop_reason": "end_turn",
-            "model": "claude-opus-5",
-            "usage": {"input_tokens": 1, "output_tokens": 0},
-        }
-        thinking_response = {
-            "content": [{"type": "text", "text": "réponse après thinking"}],
-            "stop_reason": "end_turn",
-            "model": "claude-opus-5",
-            "usage": {"input_tokens": 1, "output_tokens": 5},
-        }
-        post_mock = AsyncMock(side_effect=[_FakeResponse(empty_response), _FakeResponse(thinking_response)])
-        client_instance = AsyncMock()
-        client_instance.post = post_mock
-        client_cm = MagicMock()
-        client_cm.__aenter__ = AsyncMock(return_value=client_instance)
-        client_cm.__aexit__ = AsyncMock(return_value=False)
-        client_cls = MagicMock(return_value=client_cm)
-
-        with patch("app.services.llm.anthropic.httpx.AsyncClient", client_cls):
-            result = await provider.chat_completion(
-                messages=[{"role": "user", "content": "salut"}],
-                temperature=None,
-                model_override="claude-opus-5",
+    async def test_adaptive_model_avoids_incompatible_manual_retry(self):
+        client, post = _mock_async_client_post({
+            "content": [], "stop_reason": "max_tokens", "model": "claude-opus-5-5",
+        })
+        with patch("app.services.llm.anthropic.httpx.AsyncClient", client):
+            result = await AnthropicProvider().chat_completion(
+                [{"role": "user", "content": "salut"}],
+                model_override="claude-opus-5-5", temperature=None,
+                extra_params={"thinking": {"type": "adaptive"}},
             )
+        assert post.call_count == 1
+        assert post.call_args.args[0].endswith("/v1/messages")
+        assert "temperature" not in post.call_args.kwargs["json"]
+        assert result.finish_reason == "length"
 
-        assert post_mock.call_count == 2
-        retry_payload = post_mock.call_args_list[1].kwargs["json"]
-        assert "temperature" not in retry_payload
-        assert retry_payload["thinking"]["type"] == "enabled"
-        assert result.content == "réponse après thinking"
+    def test_native_signed_blocks_survive_tool_round_trip(self):
+        blocks = [
+            {"type": "thinking", "thinking": "interne", "signature": "opaque"},
+            {"type": "tool_use", "id": "toolu_1", "name": "lookup", "input": {}},
+        ]
+        result = AnthropicProvider._anthropic_response_to_openai(
+            {"content": blocks, "stop_reason": "tool_use"}, "claude-opus-5-5",
+        )
+        assert result.content is None
+        _, messages = AnthropicProvider._openai_messages_to_anthropic([
+            {"role": "user", "content": "salut"},
+            {"role": "assistant", "tool_calls": result.tool_calls,
+             "_provider_content": result.provider_content},
+            {"role": "tool", "tool_call_id": "toolu_1", "content": "ok"},
+        ])
+        assert messages[1]["content"] == blocks
+        assert messages[2]["content"][0]["tool_use_id"] == "toolu_1"
 
 
 # ============================================================
@@ -516,9 +513,10 @@ class TestOpenAITemperaturePayload:
     """gpt-5.6-terra rejette temperature=0 — doit être omis, pas forcé à 1. reasoning_effort en config."""
 
     OK_RESPONSE = {
-        "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+        "status": "completed",
+        "output": [{"type": "message", "content": [{"type": "output_text", "text": "ok"}]}],
         "model": "gpt-5.6-terra",
-        "usage": {"total_tokens": 2},
+        "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
     }
 
     @pytest.mark.asyncio
@@ -549,12 +547,13 @@ class TestOpenAITemperaturePayload:
             )
         payload = post_mock.call_args.kwargs["json"]
         assert "temperature" not in payload
-        assert payload["reasoning_effort"] == "none"
+        assert payload["reasoning"] == {"effort": "none"}
 
     @pytest.mark.asyncio
     async def test_temperature_omitted_streaming_for_gpt56_terra(self):
         provider = OpenAIProvider()
-        client_cls, stream_mock = _mock_async_client_stream(["data: [DONE]"])
+        terminal = {"type": "response.completed", "response": self.OK_RESPONSE}
+        client_cls, stream_mock = _mock_async_client_stream(["data: " + json.dumps(terminal)])
         with patch("app.services.llm.openai.httpx.AsyncClient", client_cls):
             chunks = [
                 chunk
@@ -567,7 +566,7 @@ class TestOpenAITemperaturePayload:
             ]
         payload = stream_mock.call_args.kwargs["json"]
         assert "temperature" not in payload
-        assert payload["reasoning_effort"] == "none"
+        assert payload["reasoning"] == {"effort": "none"}
         assert chunks[-1].finish_reason == "stop"
 
 
@@ -578,8 +577,7 @@ class TestOpenAITemperaturePayload:
 class TestOpenAIToolRoundTrip:
     """
     Vérifie le cycle complet demande -> tool_call -> résultat d'outil -> réponse
-    finale pour gpt-5.6-terra, pas seulement un payload isolé : les DEUX appels
-    doivent rester sans 'temperature' et porter 'reasoning_effort'.
+    finale pour GPT-6.2 Sol, avec les éléments natifs de raisonnement dans le deuxième appel.
     """
 
     TOOLS = [{
@@ -596,31 +594,27 @@ class TestOpenAIToolRoundTrip:
     }]
 
     TOOL_CALL_RESPONSE = {
-        "choices": [{
-            "message": {
-                "content": None,
-                "tool_calls": [{
-                    "id": "call_1",
-                    "type": "function",
-                    "function": {"name": "web_search", "arguments": '{"query": "K8s TCO"}'},
-                }],
-            },
-            "finish_reason": "tool_calls",
-        }],
-        "model": "gpt-5.6-terra",
-        "usage": {"total_tokens": 10},
+        "status": "completed",
+        "output": [
+            {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "opaque"},
+            {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "web_search",
+             "arguments": '{"query": "K8s TCO"}'},
+        ],
+        "model": "gpt-6.2-sol",
     }
 
     FINAL_RESPONSE = {
-        "choices": [{"message": {"content": "Réponse finale."}, "finish_reason": "stop"}],
-        "model": "gpt-5.6-terra",
-        "usage": {"total_tokens": 20},
+        "status": "completed",
+        "output": [{"type": "message", "content": [
+            {"type": "output_text", "text": "Réponse finale."},
+        ]}],
+        "model": "gpt-6.2-sol",
     }
 
     @pytest.mark.asyncio
     async def test_full_tool_round_trip_without_temperature(self):
         provider = OpenAIProvider()
-        extra_params = {"reasoning_effort": "none"}
+        extra_params = {"reasoning": {"effort": "low"}}
         messages = [{"role": "user", "content": "Quel est le TCO de K8s ?"}]
 
         # --- Tour 1 : le modèle demande un tool call ---
@@ -630,14 +624,17 @@ class TestOpenAIToolRoundTrip:
                 messages=messages,
                 tools=self.TOOLS,
                 temperature=None,
-                model_override="gpt-5.6-terra",
+                model_override="gpt-6.2-sol",
                 extra_params=extra_params,
             )
 
         payload1 = post_mock_1.call_args.kwargs["json"]
         assert "temperature" not in payload1
-        assert payload1["reasoning_effort"] == "none"
-        assert payload1["tools"] == self.TOOLS
+        assert payload1["reasoning"] == {"effort": "low"}
+        assert payload1["tools"] == [{"type": "function", "strict": False, **self.TOOLS[0]["function"]}]
+        assert post_mock_1.call_args.args[0].endswith("/v1/responses")
+        assert not payload1["store"]
+        assert payload1["include"] == ["reasoning.encrypted_content"]
         assert response1.has_tool_calls
         assert response1.tool_calls[0]["function"]["name"] == "web_search"
 
@@ -646,6 +643,7 @@ class TestOpenAIToolRoundTrip:
             "role": "assistant",
             "content": response1.content or "",
             "tool_calls": response1.tool_calls,
+            "_provider_content": response1.provider_content,
         })
         messages.append({
             "role": "tool",
@@ -660,15 +658,17 @@ class TestOpenAIToolRoundTrip:
                 messages=messages,
                 tools=self.TOOLS,
                 temperature=None,
-                model_override="gpt-5.6-terra",
+                model_override="gpt-6.2-sol",
                 extra_params=extra_params,
             )
 
         payload2 = post_mock_2.call_args.kwargs["json"]
         assert "temperature" not in payload2
-        assert payload2["reasoning_effort"] == "none"
-        assert payload2["messages"][-1]["role"] == "tool"
-        assert payload2["messages"][-1]["tool_call_id"] == "call_1"
+        assert payload2["reasoning"] == {"effort": "low"}
+        assert payload2["input"][1:-1] == self.TOOL_CALL_RESPONSE["output"]
+        assert payload2["input"][-1]["type"] == "function_call_output"
+        assert payload2["input"][-1]["call_id"] == "call_1"
+        assert "previous_response_id" not in payload2
         assert response2.content == "Réponse finale."
         assert response2.finish_reason == "stop"
 
@@ -813,6 +813,7 @@ async def _assert_live_tool_round_trip(provider, model, *, temperature, extra_pa
                 "role": "assistant",
                 "content": first.content or "",
                 "tool_calls": first.tool_calls,
+                "_provider_content": first.provider_content,
             },
             {
                 "role": "tool",
@@ -985,6 +986,7 @@ class TestGoogleApiKeyNeverInUrl:
     def test_headers_omit_key_when_unset(self, monkeypatch):
         """Sans clé configurée, aucun en-tête vide ne doit être envoyé."""
         monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+        monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
         provider = GoogleProvider()
 
         assert "x-goog-api-key" not in provider._headers()
@@ -998,3 +1000,75 @@ class TestGoogleApiKeyNeverInUrl:
 
         assert "models?key=" not in text
         assert 'f"{_GOOGLE_API_BASE}/models"' in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("event", ["response.failed", "response.incomplete", None])
+async def test_openai_responses_stream_handles_partial_output(event):
+    events = [{"type": "response.output_text.delta", "delta": "partiel"}]
+    if event:
+        events.append({
+            "type": event,
+            "response": {
+                "status": event.split(".")[1],
+                "incomplete_details": {"reason": "max_output_tokens"},
+            },
+        })
+    client, _ = _mock_async_client_stream(["data: " + json.dumps(item) for item in events])
+    with patch("app.services.llm.openai.httpx.AsyncClient", client):
+        chunks = [c async for c in OpenAIProvider().chat_completion_stream(
+            [{"role": "user", "content": "bonjour"}],
+        )]
+    assert chunks[0].delta_content == "partiel"
+    assert chunks[-1].finish_reason == ("length" if event == "response.incomplete" else "error")
+
+
+@pytest.mark.asyncio
+async def test_openai_responses_stream_correlates_multiple_tools():
+    calls = [
+        {"type": "function_call", "name": "lookup", "call_id": f"call_{i}",
+         "arguments": json.dumps({"i": i})} for i in range(2)
+    ]
+    completed = {"type": "response.completed", "response": {"status": "completed", "output": calls}}
+    client, _ = _mock_async_client_stream(["data: " + json.dumps(completed)])
+    with patch("app.services.llm.openai.httpx.AsyncClient", client):
+        chunks = [c async for c in OpenAIProvider().chat_completion_stream(
+            [{"role": "user", "content": "bonjour"}],
+        )]
+    assert [c.delta_tool_calls[0]["id"] for c in chunks[:-1]] == ["call_0", "call_1"]
+    assert [c.delta_tool_calls[0]["index"] for c in chunks[:-1]] == [0, 1]
+    assert chunks[-1].finish_reason == "tool_calls"
+
+
+@pytest.mark.asyncio
+async def test_anthropic_stream_preserves_signature_and_tool_input():
+    events = [
+        {"type": "content_block_start", "index": 0,
+         "content_block": {"type": "thinking", "thinking": ""}},
+        {"type": "content_block_delta", "index": 0,
+         "delta": {"type": "thinking_delta", "thinking": "interne"}},
+        {"type": "content_block_delta", "index": 0,
+         "delta": {"type": "signature_delta", "signature": "opaque"}},
+        {"type": "content_block_stop", "index": 0},
+        {"type": "content_block_start", "index": 1,
+         "content_block": {"type": "tool_use", "id": "toolu_1", "name": "lookup", "input": {}}},
+        {"type": "content_block_delta", "index": 1,
+         "delta": {"type": "input_json_delta", "partial_json": '{"value":'}},
+        {"type": "content_block_delta", "index": 1,
+         "delta": {"type": "input_json_delta", "partial_json": '42}'}},
+        {"type": "content_block_stop", "index": 1},
+        {"type": "message_delta", "delta": {"stop_reason": "tool_use"}},
+        {"type": "message_stop"},
+    ]
+    client, _ = _mock_async_client_stream(["data: " + json.dumps(item) for item in events])
+    with patch("app.services.llm.anthropic.httpx.AsyncClient", client):
+        chunks = [c async for c in AnthropicProvider().chat_completion_stream(
+            [{"role": "user", "content": "bonjour"}],
+        )]
+    assert all(c.delta_content is None for c in chunks)
+    assert chunks[-1].finish_reason == "tool_calls"
+    assert chunks[-1].provider_content == [
+        {"type": "thinking", "thinking": "interne", "signature": "opaque"},
+        {"type": "tool_use", "id": "toolu_1", "name": "lookup", "input": {"value": 42}},
+    ]
+    assert json.loads(chunks[0].delta_tool_calls[0]["function"]["arguments"]) == {"value": 42}

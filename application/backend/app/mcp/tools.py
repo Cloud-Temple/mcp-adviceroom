@@ -185,7 +185,7 @@ def register_tools(mcp):
         Inclut statut, phase, participants, rounds, et verdict si terminé.
         """
         # V1-02 : auth read requise
-        from ..auth.context import check_access
+        from ..auth.context import check_access, current_token_info
         access_err = check_access(debate_id)
         if access_err:
             return access_err
@@ -194,18 +194,23 @@ def register_tools(mcp):
         if not _DEBATE_ID_RE.match(debate_id):
             return {"status": "error", "message": "debate_id invalide (UUID v4 attendu)"}
 
-        debates = _get_debate_store()
-        debate = debates.get(debate_id)
+        from ..routers.debates import _can_access_debate
+
+        token_info = current_token_info.get() or {}
+        debate = _get_debate_store().get(debate_id)
+        missing = {"status": "error", "message": "Débat non trouvé"}
 
         if not debate:
             from ..services.storage.s3_store import get_debate_store
             store = get_debate_store()
             if store and store.available:
                 data = store.load_debate(debate_id)
-                if data:
+                if data and _can_access_debate(data.get("owner", ""), token_info):
                     return {"status": "ok", **data}
-            return {"status": "error", "message": f"Débat '{debate_id}' non trouvé"}
+            return missing
 
+        if not _can_access_debate(debate.owner, token_info):
+            return missing
         from ..services.storage.serializer import serialize_debate_full
         return {"status": "ok", **serialize_debate_full(debate)}
 
@@ -219,11 +224,14 @@ def register_tools(mcp):
         Requiert un token avec permission 'read' ou 'admin'.
         """
         # V1-02 : auth read requise
-        from ..auth.context import check_access
+        from ..auth.context import check_access, current_token_info
         access_err = check_access("debates")
         if access_err:
             return access_err
 
+        from ..routers.debates import _can_access_debate, _is_admin_token
+
+        token_info = current_token_info.get() or {}
         debates = _get_debate_store()
 
         items = [
@@ -236,20 +244,21 @@ def register_tools(mcp):
                 "rounds": len(d.rounds),
             }
             for d in debates.values()
+            if _can_access_debate(d.owner, token_info)
         ]
 
         try:
             from ..services.storage.s3_store import get_debate_store
             store = get_debate_store()
             if store and store.available:
-                memory_ids = {d.id for d in debates.values()}
-                for s3d in store.list_debates(limit=20):
-                    if s3d["id"] not in memory_ids:
-                        items.append({
-                            "debate_id": s3d["id"],
-                            "source": "s3",
-                            "size": s3d["size"],
-                        })
+                for entry in store.list_debates(limit=20):
+                    if entry["id"] in debates:
+                        continue
+                    if not _is_admin_token(token_info):
+                        data = store.load_debate(entry["id"])
+                        if not data or not _can_access_debate(data.get("owner", ""), token_info):
+                            continue
+                    items.append({"debate_id": entry["id"], "source": "s3", "size": entry["size"]})
         except Exception:
             pass
 
@@ -272,7 +281,7 @@ def register_tools(mcp):
 
         from ..services.llm.router import get_llm_router
         router = get_llm_router()
-        return {"status": "ok", **router.list_providers()}
+        return {"status": "ok", **router.get_models_by_category()}
 
     # ── system_health (public) ───────────────────────────
 
@@ -301,9 +310,9 @@ def register_tools(mcp):
         try:
             from ..services.llm.router import get_llm_router
             router = get_llm_router()
-            providers = router.list_providers()
+            providers = router.get_models_by_category()
             results["llm_router"] = {
-                "status": "ok" if providers.get("loaded") else "not_loaded",
+                "status": "ok" if router.loaded else "not_loaded",
                 "models_count": sum(
                     len(c.get("models", []))
                     for c in providers.get("categories", {}).values()

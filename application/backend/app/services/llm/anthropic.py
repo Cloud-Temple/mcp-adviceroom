@@ -8,7 +8,7 @@ L'API Claude diffère d'OpenAI sur plusieurs points :
 - Le streaming utilise des event types différents
 
 Modèles supportés :
-- claude-opus-4.6 (chat principal, tool calling)
+- claude-opus-5-5 (chat principal, tool calling)
 
 Ref: DESIGN/architecture.md §5
 """
@@ -49,7 +49,7 @@ class AnthropicProvider(BaseLLMProvider):
         self.base_url = os.getenv(
             "ANTHROPIC_API_URL", _ANTHROPIC_API_BASE
         ).rstrip("/")
-        self.default_model = os.getenv("ANTHROPIC_DEFAULT_MODEL", "claude-opus-4.6")
+        self.default_model = os.getenv("ANTHROPIC_DEFAULT_MODEL", "claude-opus-5-5")
         self._default_max_tokens = int(os.getenv("ANTHROPIC_MAX_TOKENS", "64000"))
 
     def _headers(self) -> Dict[str, str]:
@@ -101,6 +101,9 @@ class AnthropicProvider(BaseLLMProvider):
                 raw_messages.append({"role": "user", "content": content})
 
             elif role == "assistant":
+                if msg.get("_provider_content"):
+                    raw_messages.append({"role": "assistant", "content": msg["_provider_content"]})
+                    continue
                 # Assistant avec tool_calls → content blocks
                 blocks = []
                 if content:
@@ -207,11 +210,6 @@ class AnthropicProvider(BaseLLMProvider):
         for block in content_blocks:
             if block.get("type") == "text":
                 text_parts.append(block.get("text", ""))
-            elif block.get("type") == "thinking":
-                # Claude extended thinking — inclure le contenu pensé
-                thinking_text = block.get("thinking", "")
-                if thinking_text:
-                    text_parts.append(thinking_text)
             elif block.get("type") == "tool_use":
                 tool_calls.append({
                     "id": block.get("id", f"call_{uuid.uuid4().hex[:8]}"),
@@ -228,9 +226,13 @@ class AnthropicProvider(BaseLLMProvider):
             "tool_use": "tool_calls",
             "max_tokens": "length",
             "stop_sequence": "stop",
+            "refusal": "content_filter",
         }
         finish_reason = finish_map.get(stop_reason, "stop")
-        if tool_calls:
+        if stop_reason == "max_tokens":
+            # Un appel tronqué ne peut pas être exécuté.
+            tool_calls = []
+        elif tool_calls:
             finish_reason = "tool_calls"
 
         # Usage
@@ -262,6 +264,7 @@ class AnthropicProvider(BaseLLMProvider):
             model=data.get("model", model),
             provider="anthropic",
             usage=usage,
+            provider_content=content_blocks if tool_calls else None,
         )
 
     # ============================================================
@@ -325,25 +328,16 @@ class AnthropicProvider(BaseLLMProvider):
 
             # Ne retry que si la réponse est VRAIMENT vide (ni texte, ni tool_use)
             # Les tool_use blocks sont une réponse valide — le modèle veut utiliser ses outils !
-            if not has_text and not has_tool_use:
+            if not has_text and not has_tool_use and temperature is not None and not payload.get("thinking"):
                 logger.warning(f"⚠ Anthropic content vide (pas de texte ni tool_use) — retry avec thinking")
                 # Retry avec extended thinking activé (force Opus à produire du contenu)
                 logger.info(f"🔄 Retry Anthropic avec thinking activé pour {model}")
-                thinking_payload: Dict[str, Any] = {
-                    "model": model,
-                    "messages": anthropic_msgs,
-                    "max_tokens": max_tokens or self._default_max_tokens,
-                    "thinking": {
-                        "type": "enabled",
-                        "budget_tokens": 8000,
-                    },
+                thinking_payload = {
+                    **payload,
+                    "thinking": {"type": "enabled", "budget_tokens": 8000},
+                    "temperature": 1.0,
+                    "max_tokens": max(8001, payload["max_tokens"]),
                 }
-                if temperature is not None:
-                    thinking_payload["temperature"] = 1.0  # Requis quand thinking est activé (si le modèle supporte encore ce paramètre)
-                if system_text:
-                    thinking_payload["system"] = system_text
-                if extra_params:
-                    thinking_payload.update(extra_params)
 
                 async with httpx.AsyncClient(timeout=180.0) as client2:
                     response2 = await client2.post(
@@ -363,10 +357,7 @@ class AnthropicProvider(BaseLLMProvider):
             return self._anthropic_response_to_openai(data, model)
 
         except httpx.HTTPStatusError as e:
-            logger.error(
-                f"✗ Anthropic HTTP {e.response.status_code}: "
-                f"{e.response.text[:200]}"
-            )
+            logger.warning("Anthropic HTTP %s", e.response.status_code)
             return LLMResponse(
                 content=f"Erreur Anthropic : HTTP {e.response.status_code}",
                 finish_reason="error",
@@ -374,7 +365,7 @@ class AnthropicProvider(BaseLLMProvider):
                 provider=self.provider_name,
             )
         except Exception as e:
-            logger.error(f"✗ Anthropic erreur : {e}")
+            logger.warning("Réponse Anthropic indisponible (%s)", type(e).__name__)
             return LLMResponse(
                 content="Erreur temporaire du provider Anthropic",
                 finish_reason="error",
@@ -433,7 +424,6 @@ class AnthropicProvider(BaseLLMProvider):
                     json=payload,
                 ) as response:
                     if response.status_code != 200:
-                        body = (await response.aread()).decode()[:500]
                         yield LLMStreamChunk(
                             delta_content=f"Erreur Anthropic : HTTP {response.status_code}",
                             finish_reason="error",
@@ -442,90 +432,63 @@ class AnthropicProvider(BaseLLMProvider):
                         )
                         return
 
-                    # Accumulateur pour les tool_use blocks en cours
-                    current_tool_id = None
-                    current_tool_name = None
-                    current_tool_input = ""
+                    blocks: dict[int, dict] = {}
+                    partial_inputs: dict[int, str] = {}
+                    stop_reason = "end_turn"
 
                     async for line in response.aiter_lines():
-                        if not line or not line.startswith("data: "):
+                        if not line.startswith("data:"):
                             continue
-
-                        try:
-                            data = json.loads(line[6:])
-                        except json.JSONDecodeError:
-                            continue
-
-                        event_type = data.get("type", "")
-
-                        if event_type == "content_block_delta":
-                            delta = data.get("delta", {})
-                            delta_type = delta.get("type", "")
-
-                            if delta_type == "text_delta":
+                        event = json.loads(line[5:])
+                        kind = event["type"]
+                        if kind == "content_block_start":
+                            blocks[event["index"]] = event["content_block"]
+                        elif kind == "content_block_delta":
+                            index = event["index"]
+                            block = blocks[index]
+                            delta = event["delta"]
+                            match delta["type"]:
+                                case "text_delta":
+                                    block["text"] += delta["text"]
+                                    yield LLMStreamChunk(
+                                        delta_content=delta["text"], model=model,
+                                        provider=self.provider_name,
+                                    )
+                                case "input_json_delta":
+                                    partial_inputs[index] = partial_inputs.get(index, "") + delta["partial_json"]
+                                case "thinking_delta":
+                                    block["thinking"] += delta["thinking"]
+                                case "signature_delta":
+                                    block["signature"] = delta["signature"]
+                        elif kind == "message_delta":
+                            stop_reason = event["delta"].get("stop_reason") or stop_reason
+                        elif kind == "message_stop":
+                            if stop_reason == "tool_use":
+                                for index, value in partial_inputs.items():
+                                    if value.strip():
+                                        blocks[index]["input"] = json.loads(value)
+                            result = self._anthropic_response_to_openai({
+                                "content": [blocks[i] for i in sorted(blocks)],
+                                "stop_reason": stop_reason,
+                            }, model)
+                            for index, call in enumerate(result.tool_calls or []):
                                 yield LLMStreamChunk(
-                                    delta_content=delta.get("text", ""),
-                                    model=model,
-                                    provider=self.provider_name,
+                                    delta_tool_calls=[{"index": index, **call}],
+                                    model=model, provider=self.provider_name,
                                 )
-                            elif delta_type == "input_json_delta":
-                                # Accumule le JSON du tool input
-                                current_tool_input += delta.get(
-                                    "partial_json", ""
-                                )
-
-                        elif event_type == "content_block_start":
-                            block = data.get("content_block", {})
-                            if block.get("type") == "tool_use":
-                                current_tool_id = block.get("id", "")
-                                current_tool_name = block.get("name", "")
-                                current_tool_input = ""
-
-                        elif event_type == "content_block_stop":
-                            # Si on était dans un tool_use, émettre le chunk
-                            if current_tool_id:
-                                yield LLMStreamChunk(
-                                    delta_tool_calls=[{
-                                        "index": 0,
-                                        "id": current_tool_id,
-                                        "type": "function",
-                                        "function": {
-                                            "name": current_tool_name,
-                                            "arguments": current_tool_input,
-                                        },
-                                    }],
-                                    model=model,
-                                    provider=self.provider_name,
-                                )
-                                current_tool_id = None
-
-                        elif event_type == "message_stop":
                             yield LLMStreamChunk(
-                                finish_reason="stop",
-                                model=model,
-                                provider=self.provider_name,
+                                finish_reason=result.finish_reason, model=model,
+                                provider=self.provider_name, provider_content=result.provider_content,
                             )
                             return
-
-                        elif event_type == "message_delta":
-                            stop = data.get("delta", {}).get("stop_reason")
-                            if stop:
-                                finish = "tool_calls" if stop == "tool_use" else "stop"
-                                yield LLMStreamChunk(
-                                    finish_reason=finish,
-                                    model=model,
-                                    provider=self.provider_name,
-                                )
-                                return
+                        elif kind == "error":
+                            break
 
         except Exception as e:
-            logger.error(f"✗ Anthropic stream erreur : {e}")
-            yield LLMStreamChunk(
-                delta_content="Erreur temporaire du provider Anthropic (streaming)",
-                finish_reason="error",
-                model=model,
-                provider=self.provider_name,
-            )
+            logger.warning("Flux Anthropic interrompu (%s)", type(e).__name__)
+        yield LLMStreamChunk(
+            finish_reason="error", model=model, provider=self.provider_name,
+        )
 
     # ─── Connectivité ────────────────────────────────────────
 
@@ -538,26 +501,14 @@ class AnthropicProvider(BaseLLMProvider):
             }
 
         try:
-            # Anthropic n'a pas de /models endpoint public.
-            # On fait un appel minimal pour tester l'auth.
             async with httpx.AsyncClient(timeout=10.0) as client:
-                response = await client.post(
-                    f"{self.base_url}/v1/messages",
-                    headers=self._headers(),
-                    json={
-                        "model": self.default_model,
-                        "messages": [{"role": "user", "content": "ping"}],
-                        "max_tokens": 1,
-                    },
+                response = await client.get(
+                    f"{self.base_url}/v1/models", headers=self._headers(),
                 )
-                if response.status_code == 200:
-                    return {"status": "ok"}
-                elif response.status_code == 401:
-                    return {"status": "error", "details": "Clé API invalide"}
-                else:
-                    return {"status": "error", "details": f"HTTP {response.status_code}"}
+                response.raise_for_status()
+                return {"status": "ok"}
         except Exception as e:
-            logger.error(f"✗ Erreur connectivité Anthropic: {e}")
+            logger.warning("Connectivité Anthropic (%s)", type(e).__name__)
             return {"status": "error", "details": "Erreur de connectivité Anthropic"}
 
     def get_capabilities(self) -> Dict[str, bool]:

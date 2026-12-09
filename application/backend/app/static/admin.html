@@ -644,7 +644,7 @@ input:focus { outline: none; border-color: var(--accent); }
     <button class="active" onclick="showTab('dashboard',this)"><span class="icon">📊</span> Dashboard</button>
     <button onclick="showTab('debates',this)"><span class="icon">🏛️</span> Débats</button>
     <button onclick="showTab('tokens',this)"><span class="icon">🔑</span> Tokens</button>
-    <button onclick="showTab('activity',this)"><span class="icon">📡</span> Activité</button>
+    <button id="nav-activity" class="hidden" onclick="showTab('activity',this)"><span class="icon">📡</span> Activité</button>
 </nav>
 <div class="sidebar-footer">
     <div class="user" id="user-info">—</div>
@@ -857,8 +857,9 @@ async function doLogin(){
             document.getElementById('login-page').classList.add('hidden');
             document.getElementById('app').classList.remove('hidden');
             document.getElementById('user-info').textContent=d.client_name;
+            document.getElementById('nav-activity').classList.toggle('hidden', !(d.permissions||[]).includes('admin'));
+            showTab('dashboard', document.querySelector('.sidebar nav button'));
             localStorage.setItem('ar_token',TOKEN);
-            loadDashboard();
         } else {
             document.getElementById('login-error').textContent='Token invalide';
         }

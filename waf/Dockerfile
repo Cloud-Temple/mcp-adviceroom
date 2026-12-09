@@ -13,7 +13,8 @@
 FROM caddy:2-builder AS builder
 
 RUN xcaddy build \
-    --with github.com/corazawaf/coraza-caddy/v2
+    --with github.com/corazawaf/coraza-caddy/v2 \
+    --replace golang.org/x/net=golang.org/x/net@v0.64.0
 
 # --- Stage 2 : Image finale ---
 FROM caddy:2-alpine
@@ -22,7 +23,7 @@ FROM caddy:2-alpine
 COPY --from=builder /usr/bin/caddy /usr/bin/caddy
 
 # Télécharger OWASP CRS v4 (règles WAF)
-RUN apk add --no-cache wget && \
+RUN apk upgrade --no-cache && apk add --no-cache wget && \
     wget -q https://github.com/coreruleset/coreruleset/releases/download/v4.8.0/coreruleset-4.8.0-minimal.tar.gz && \
     tar xzf coreruleset-4.8.0-minimal.tar.gz && \
     mkdir -p /etc/caddy/crs && \

@@ -44,6 +44,9 @@ class LLMResponse:
     provider: str = ""
     usage: Optional[Dict[str, int]] = None  # {prompt_tokens, completion_tokens, total_tokens}
 
+    # Blocs fournisseur opaques, réinjectés uniquement dans le tour en cours.
+    provider_content: Optional[List[Dict[str, Any]]] = field(default=None, repr=False)
+
     @property
     def has_tool_calls(self) -> bool:
         """True si la réponse contient des appels d'outils."""
@@ -63,6 +66,7 @@ class LLMStreamChunk:
     finish_reason: Optional[str] = None  # Non-None = dernier chunk
     model: str = ""
     provider: str = ""
+    provider_content: Optional[List[Dict[str, Any]]] = field(default=None, repr=False)
 
 
 @dataclass

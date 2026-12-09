@@ -50,8 +50,8 @@ class GoogleProvider(BaseLLMProvider):
     provider_name = "google"
 
     def __init__(self):
-        self.api_key = os.getenv("GEMINI_API_KEY", "")
-        self.default_model = os.getenv("GEMINI_MODEL", "gemini-3.1-pro-preview")
+        self.api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY", "")
+        self.default_model = os.getenv("GEMINI_MODEL") or os.getenv("GOOGLE_DEFAULT_MODEL", "gemini-4-neon")
 
     def _url(self, model: str, method: str) -> str:
         """
@@ -253,7 +253,7 @@ class GoogleProvider(BaseLLMProvider):
         tool_calls = []
 
         for part in parts:
-            if "text" in part:
+            if "text" in part and not part.get("thought"):
                 text_parts.append(part["text"])
             elif "functionCall" in part:
                 fc = part["functionCall"]
@@ -356,7 +356,7 @@ class GoogleProvider(BaseLLMProvider):
             return self._google_response_to_openai(data, model)
 
         except httpx.HTTPStatusError as e:
-            logger.error(f"✗ Google HTTP {e.response.status_code}: {e.response.text[:200]}")
+            logger.warning("Google HTTP %s", e.response.status_code)
             return LLMResponse(
                 content=f"Erreur Google Gemini : HTTP {e.response.status_code}",
                 finish_reason="error",
@@ -364,7 +364,7 @@ class GoogleProvider(BaseLLMProvider):
                 provider=self.provider_name,
             )
         except Exception as e:
-            logger.error(f"✗ Google erreur : {e}")
+            logger.warning("Google erreur : (%s)", type(e).__name__)
             return LLMResponse(
                 content="Erreur temporaire du provider Google Gemini",
                 finish_reason="error",
@@ -487,7 +487,7 @@ class GoogleProvider(BaseLLMProvider):
                         delta_tool_calls = None
 
                         for part in parts:
-                            if "text" in part:
+                            if "text" in part and not part.get("thought"):
                                 delta_content = part["text"]
                             elif "functionCall" in part:
                                 # Gemini envoie les functionCall complets (pas incrémentaux).
@@ -541,7 +541,7 @@ class GoogleProvider(BaseLLMProvider):
                 provider=self.provider_name,
             )
         except Exception as e:
-            logger.error(f"✗ Google stream erreur : {e}")
+            logger.warning("Google stream erreur : (%s)", type(e).__name__)
             yield LLMStreamChunk(
                 delta_content="Erreur temporaire du provider Google Gemini (streaming)",
                 finish_reason="error",
@@ -567,7 +567,7 @@ class GoogleProvider(BaseLLMProvider):
                 models = [m.get("name", "?") for m in data.get("models", [])]
                 return {"status": "ok", "models_count": len(models)}
         except Exception as e:
-            logger.error(f"✗ Erreur connectivité Google: {e}")
+            logger.warning("Erreur connectivité Google: (%s)", type(e).__name__)
             return {"status": "error", "details": "Erreur de connectivité Google Gemini"}
 
     def get_capabilities(self) -> Dict[str, bool]:
