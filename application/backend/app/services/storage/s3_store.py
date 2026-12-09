@@ -172,7 +172,7 @@ class S3DebateStore:
 
     # ── Load ────────────────────────────────────────────────
 
-    def load_debate(self, debate_id: str) -> Optional[Dict[str, Any]]:
+    def load_debate(self, debate_id: str, *, strict: bool = False) -> Optional[Dict[str, Any]]:
         """
         Charge un débat depuis S3.
 
@@ -191,8 +191,10 @@ class S3DebateStore:
             body = resp["Body"].read().decode("utf-8")
             return json.loads(body)
         except ClientError as e:
-            if e.response["Error"]["Code"] == "NoSuchKey":
+            if e.response["Error"]["Code"] in {"NoSuchKey", "NotFound", "404"}:
                 return None
+            if strict:
+                raise
             logger.error(f"✗ S3 load_debate {debate_id}: {e}")
             return None
 

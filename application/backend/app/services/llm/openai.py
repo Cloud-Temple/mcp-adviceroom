@@ -181,6 +181,7 @@ class OpenAIProvider(BaseLLMProvider):
                                 )
                             yield LLMStreamChunk(
                                 finish_reason=result.finish_reason, model=result.model, provider="openai",
+                                provider_content=result.provider_content,
                             )
                             return
                         elif kind == "error":

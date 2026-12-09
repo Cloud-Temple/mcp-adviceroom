@@ -1037,3 +1037,37 @@ async def test_openai_responses_stream_correlates_multiple_tools():
     assert [c.delta_tool_calls[0]["id"] for c in chunks[:-1]] == ["call_0", "call_1"]
     assert [c.delta_tool_calls[0]["index"] for c in chunks[:-1]] == [0, 1]
     assert chunks[-1].finish_reason == "tool_calls"
+
+
+@pytest.mark.asyncio
+async def test_anthropic_stream_preserves_signature_and_tool_input():
+    events = [
+        {"type": "content_block_start", "index": 0,
+         "content_block": {"type": "thinking", "thinking": ""}},
+        {"type": "content_block_delta", "index": 0,
+         "delta": {"type": "thinking_delta", "thinking": "interne"}},
+        {"type": "content_block_delta", "index": 0,
+         "delta": {"type": "signature_delta", "signature": "opaque"}},
+        {"type": "content_block_stop", "index": 0},
+        {"type": "content_block_start", "index": 1,
+         "content_block": {"type": "tool_use", "id": "toolu_1", "name": "lookup", "input": {}}},
+        {"type": "content_block_delta", "index": 1,
+         "delta": {"type": "input_json_delta", "partial_json": '{"value":'}},
+        {"type": "content_block_delta", "index": 1,
+         "delta": {"type": "input_json_delta", "partial_json": '42}'}},
+        {"type": "content_block_stop", "index": 1},
+        {"type": "message_delta", "delta": {"stop_reason": "tool_use"}},
+        {"type": "message_stop"},
+    ]
+    client, _ = _mock_async_client_stream(["data: " + json.dumps(item) for item in events])
+    with patch("app.services.llm.anthropic.httpx.AsyncClient", client):
+        chunks = [c async for c in AnthropicProvider().chat_completion_stream(
+            [{"role": "user", "content": "bonjour"}],
+        )]
+    assert all(c.delta_content is None for c in chunks)
+    assert chunks[-1].finish_reason == "tool_calls"
+    assert chunks[-1].provider_content == [
+        {"type": "thinking", "thinking": "interne", "signature": "opaque"},
+        {"type": "tool_use", "id": "toolu_1", "name": "lookup", "input": {"value": 42}},
+    ]
+    assert json.loads(chunks[0].delta_tool_calls[0]["function"]["arguments"]) == {"value": 42}

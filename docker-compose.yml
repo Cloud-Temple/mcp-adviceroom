@@ -83,7 +83,11 @@ services:
   # Redis — Cache et files d'attente
   # ---------------------------------------------------------
   redis:
-    image: redis:7-alpine
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM redis:7-alpine
+        RUN apk upgrade --no-cache
     expose:
       - "6379"
     restart: unless-stopped

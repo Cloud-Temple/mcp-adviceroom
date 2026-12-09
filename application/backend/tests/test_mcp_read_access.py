@@ -129,3 +129,20 @@ async def test_deleted_debate_is_not_recreated_by_background_task(monkeypatch):
     store.save_debate.assert_not_called()
     store.save_events.assert_not_called()
     assert queue.get_nowait() is None
+
+
+def test_s3_authorization_read_failure_preserves_active_debate(monkeypatch):
+    debate = Debate(question="Débat encore accessible", owner="alice")
+    active = {debate.id: debate}
+    monkeypatch.setattr(debates, "_active_debates", active)
+    store = Mock(available=True)
+    store.load_debate.side_effect = TimeoutError
+    monkeypatch.setattr(debates, "get_debate_store", lambda: store)
+
+    with pytest.raises(HTTPException) as unavailable:
+        debates.delete_owned_debate(debate.id, {"client_name": "alice", "permissions": ["write"]})
+
+    assert unavailable.value.status_code == 503
+    store.load_debate.assert_called_once_with(debate.id, strict=True)
+    store.delete_debate.assert_not_called()
+    assert active == {debate.id: debate}

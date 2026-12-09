@@ -432,88 +432,56 @@ class AnthropicProvider(BaseLLMProvider):
                         )
                         return
 
-                    # Accumulateur pour les tool_use blocks en cours
-                    tool_index = 0
-                    current_tool_id = None
-                    current_tool_name = None
-                    current_tool_input = ""
+                    blocks: dict[int, dict] = {}
+                    partial_inputs: dict[int, str] = {}
+                    stop_reason = "end_turn"
 
                     async for line in response.aiter_lines():
-                        if not line or not line.startswith("data: "):
+                        if not line.startswith("data:"):
                             continue
-
-                        try:
-                            data = json.loads(line[6:])
-                        except json.JSONDecodeError:
-                            continue
-
-                        event_type = data.get("type", "")
-
-                        if event_type == "content_block_delta":
-                            delta = data.get("delta", {})
-                            delta_type = delta.get("type", "")
-
-                            if delta_type == "text_delta":
+                        event = json.loads(line[5:])
+                        kind = event["type"]
+                        if kind == "content_block_start":
+                            blocks[event["index"]] = event["content_block"]
+                        elif kind == "content_block_delta":
+                            index = event["index"]
+                            block = blocks[index]
+                            delta = event["delta"]
+                            match delta["type"]:
+                                case "text_delta":
+                                    block["text"] += delta["text"]
+                                    yield LLMStreamChunk(
+                                        delta_content=delta["text"], model=model,
+                                        provider=self.provider_name,
+                                    )
+                                case "input_json_delta":
+                                    partial_inputs[index] = partial_inputs.get(index, "") + delta["partial_json"]
+                                case "thinking_delta":
+                                    block["thinking"] += delta["thinking"]
+                                case "signature_delta":
+                                    block["signature"] = delta["signature"]
+                        elif kind == "message_delta":
+                            stop_reason = event["delta"].get("stop_reason") or stop_reason
+                        elif kind == "message_stop":
+                            if stop_reason == "tool_use":
+                                for index, value in partial_inputs.items():
+                                    if value.strip():
+                                        blocks[index]["input"] = json.loads(value)
+                            result = self._anthropic_response_to_openai({
+                                "content": [blocks[i] for i in sorted(blocks)],
+                                "stop_reason": stop_reason,
+                            }, model)
+                            for index, call in enumerate(result.tool_calls or []):
                                 yield LLMStreamChunk(
-                                    delta_content=delta.get("text", ""),
-                                    model=model,
-                                    provider=self.provider_name,
+                                    delta_tool_calls=[{"index": index, **call}],
+                                    model=model, provider=self.provider_name,
                                 )
-                            elif delta_type == "input_json_delta":
-                                # Accumule le JSON du tool input
-                                current_tool_input += delta.get(
-                                    "partial_json", ""
-                                )
-
-                        elif event_type == "content_block_start":
-                            block = data.get("content_block", {})
-                            if block.get("type") == "tool_use":
-                                current_tool_id = block.get("id", "")
-                                current_tool_name = block.get("name", "")
-                                current_tool_input = ""
-
-                        elif event_type == "content_block_stop":
-                            # Si on était dans un tool_use, émettre le chunk
-                            if current_tool_id:
-                                yield LLMStreamChunk(
-                                    delta_tool_calls=[{
-                                        "index": tool_index,
-                                        "id": current_tool_id,
-                                        "type": "function",
-                                        "function": {
-                                            "name": current_tool_name,
-                                            "arguments": current_tool_input or "{}",
-                                        },
-                                    }],
-                                    model=model,
-                                    provider=self.provider_name,
-                                )
-                                tool_index += 1
-                                current_tool_id = None
-
-                        elif event_type == "message_stop":
                             yield LLMStreamChunk(
-                                finish_reason="stop",
-                                model=model,
-                                provider=self.provider_name,
+                                finish_reason=result.finish_reason, model=model,
+                                provider=self.provider_name, provider_content=result.provider_content,
                             )
                             return
-
-                        elif event_type == "message_delta":
-                            stop = data.get("delta", {}).get("stop_reason")
-                            if stop:
-                                finish = {
-                                    "tool_use": "tool_calls", "max_tokens": "length",
-                                    "refusal": "content_filter",
-                                }.get(stop, "stop")
-                                yield LLMStreamChunk(
-                                    finish_reason=finish,
-                                    model=model,
-                                    provider=self.provider_name,
-                                )
-                                return
-
-                        elif event_type == "error":
+                        elif kind == "error":
                             break
 
         except Exception as e:

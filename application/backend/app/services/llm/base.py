@@ -66,6 +66,7 @@ class LLMStreamChunk:
     finish_reason: Optional[str] = None  # Non-None = dernier chunk
     model: str = ""
     provider: str = ""
+    provider_content: Optional[List[Dict[str, Any]]] = field(default=None, repr=False)
 
 
 @dataclass

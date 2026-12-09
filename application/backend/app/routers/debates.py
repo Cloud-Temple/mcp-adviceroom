@@ -542,7 +542,11 @@ def delete_owned_debate(debate_id: str, token_info: dict) -> dict:
         _require_debate_access(debate.owner, token_info)
 
     store = get_debate_store()
-    persisted = store.load_debate(debate_id) if store.available else None
+    try:
+        persisted = store.load_debate(debate_id, strict=True) if store.available else None
+    except Exception as exc:
+        logger.warning("Lecture S3 avant suppression impossible (%s)", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Vérification S3 indisponible") from exc
     if persisted:
         _require_debate_access(persisted.get("owner", ""), token_info)
     if not debate and not persisted:
