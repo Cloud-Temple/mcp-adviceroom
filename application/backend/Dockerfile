@@ -9,7 +9,9 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
 
 # Dépendances Python, même résolution que celle vérifiée pour la release
 COPY requirements.lock .
-RUN pip install --no-cache-dir --require-hashes -r requirements.lock
+RUN python -m pip install --no-cache-dir --require-hashes -r requirements.lock \
+    && python -m pip check \
+    && python -m pip uninstall -y pip
 
 # Version et code source
 COPY VERSION ./VERSION
