@@ -3,7 +3,7 @@
 > Structured debates between heterogeneous LLMs — MCP Server + Web Application
 
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-244-brightgreen)]()
+[![Tests](https://img.shields.io/badge/Tests-255-brightgreen)]()
 [![Version](https://img.shields.io/badge/Version-0.4.0-blue)]()
 
 [🇫🇷 Version française](README.md)
@@ -328,8 +328,9 @@ Multi-LLM debates take time — each LLM must respond at each round. The MCP tim
 | Anthropic | Claude Opus 5.5 | Messages |
 | Google | Gemini 4 Neon | Generate Content |
 
-The [model registry](application/backend/app/config/llm_models.yaml) lists active models and their capabilities. The web console, CLI and MCP `provider_list` use the same registry. Qwen 3.5 27B is retired from selection because the upstream alias no longer resolves. Use `qwen38-27b` in new debates.
+The [model registry](application/backend/app/config/llm_models.yaml) lists all 28 active models and their capabilities. The web console, CLI and MCP `provider_list` use the same registry. Qwen 3.5 27B is retired from selection because the upstream alias no longer resolves. Use `qwen38-27b` in new debates.
 
+To upgrade from 0.3.x, rebuild the images with `docker compose up -d --build`. If `OPENAI_API_URL` points to a proxy, that proxy must support `POST /v1/responses`. [0.4.0 release notes](CHANGELOG.md#040--2026-12-09)
 
 ## Security
 

@@ -5,11 +5,11 @@ Toutes les modifications notables de ce projet sont documentées dans ce fichier
 Format basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/),
 versionning [Semantic Versioning](https://semver.org/lang/fr/).
 
-## [0.4.0] — Préparation
+## [0.4.0] — 2026-12-09
 
 ### Modèles et API
 
-- Actualisation du registre OpenAI, Anthropic, Google et Cloud Temple LLMaaS.
+- Registre de 28 modèles actifs pour OpenAI, Anthropic, Google et Cloud Temple LLMaaS.
 - OpenAI Responses et Anthropic Messages prennent en charge le streaming et la
   transmission des appels et résultats d’outils sur plusieurs tours.
 - GPT-6.2 Sol, Claude Opus 5.5, Gemini 4 Neon et Qwen 4 35B deviennent les
@@ -26,7 +26,8 @@ versionning [Semantic Versioning](https://semver.org/lang/fr/).
   archivés. Les erreurs S3 de suppression sont signalées.
 - Retrait des corps d’erreur fournisseurs et des arguments d’outils des logs.
 - Mise à jour des dépendances de construction du frontend et utilisation du
-  verrou Python vérifié par hachage dans l’image du backend.
+  verrou Python vérifié par hachage dans l’image du backend. L’installateur
+  Python est retiré de l’image d’exécution.
 
 ## [0.3.1] — 2026-09-07
 
